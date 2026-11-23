@@ -53,9 +53,13 @@ typedef struct _socket_obj_t {
 
 static const mp_obj_type_t socket_type;
 
-// the network services there: version 21, and the Wi-Fi up (from the first use on, the VM's hook pumps it)
+// the network services there: version 21, and the Wi-Fi up (from the first use on, the VM's hook pumps it). The
+// PicoMite's port builds this file too, with its own services' version (-DCMM2_NET_SERVICES_VERSION=1)
+#ifndef CMM2_NET_SERVICES_VERSION
+#define CMM2_NET_SERVICES_VERSION 21
+#endif
 void cmm2_net_check(void) {
-    if (cmm2->version < 21) {
+    if (cmm2->version < CMM2_NET_SERVICES_VERSION) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("the network needs a newer CMM2 firmware"));
     }
     cmm2_net_used = true;

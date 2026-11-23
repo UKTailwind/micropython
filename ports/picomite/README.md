@@ -36,18 +36,24 @@ the on-screen console, and the PC3's libraries and functions at the prompt (`ls(
   goes back to MMBasic.
 - **Files** through the CMM2 port's VFS on the loader's file services, as the PC3 has its drives: A: (the flash) at
   `/`, the SD card (B:) at `/sd`, the USB drive (C:) at `/usb`. Python's current directory starts as MMBasic's.
-- **The display** (`hdmi_pico.c`): each PC3 mode on the PicoMite MODE of its size, copied about 60 times a second
-  (from the VM's hook, and in `hdmi.vsync()`):
+- **The display** (`hdmi_pico.c`): each PC3 mode on the PicoMite MODE of its size, copied up to 60 times a second
+  (from the VM's hook, and in `hdmi.vsync()`), the copies taking a third of the time at most:
 
   | PC3 mode | PicoMite | |
   |---|---|---|
   | RGB320_8 (320x240, 256 colours) | MODE 5, MAP's palette made RGB332 | pixel for pixel |
   | RGB320 (320x240, RGB565) | MODE 4 (RGB555) | the green's low bit dropped |
-  | RGB640_4 (640x480, 16 colours) | MODE 3 | pixel for pixel |
-  | RGB640 (640x480, 256 colours) | MODE 3, 16 colours | the PicoMite has no 640x480 mode in 256 colours |
+  | RGB640_4 (640x480, 16 colours) | MODE 3, its 16 colours hdmi.palette()'s | pixel for pixel |
+  | RGB640 (640x480, 256 colours) | MODE 3, 16 colours chosen from the picture | exact with 16 colours or fewer |
   | RGB512, RGB1024 (1024x600) | refused (OSError) at 640x480 | MODE 4 / MODE 3 at OPTION RESOLUTION 1024x600 |
 
-  `_pmscreen.page()` and `info()` give the PicoMite's page itself (for screenshots in tests).
+  The PicoMite has no 640x480 mode in 256 colours: the page would be 300 KB, and the PC3's SRAM heap and
+  framebuffer pool together are 264 KB. So RGB640's 16 colours (HDMI's MODE 3 shows each of its indices as any
+  colour) are chosen from the picture: while it has 16 colours or fewer each has its own (the console, posters,
+  GUIs, most games: shown exactly); with more (a photograph), a median cut chooses them, every 250 ms at most and
+  only when it would show the picture 10% better. An RGB640 copy takes 12 ms (300 KB from the PSRAM), so it is
+  shown about 28 times a second. `_pmscreen.page()`, `info()`, `palette()` and `stats()` give the PicoMite's page
+  itself (for screenshots in tests).
 - **Sound**: the PC3's `audio` (decoders, synths, MOD) and `machine.I2S` (the CMM2 port's) on the loader's stream.
 - **Keyboard and mouse**: the CMM2 port's back ends (`keydown()` is KEYDOWN).
 - **I/O by GP numbers, with rp2's pins**: `Pin`, `ADC` (ADC(n) is GP40+n, as on the RP2350B), `PWM` on any GP, and
@@ -71,4 +77,4 @@ About 2.2 MB of GC heap at the prompt on a PC3, after SQLite's pool. The solar e
 
 Every example of the Pico Computer 3 book runs (driven over the serial console, with the answers its `input()`
 prompts want) but ch16/03, which uses RGB1024; the PC3's own test suite (`tests/test_all.py`, chapter 36) passes 201
-checks and fails 3, all in the 1024x600 modes. RGB640's pictures are in 16 colours.
+checks and fails 3, all in the 1024x600 modes. RGB640's pictures are in 16 colours chosen from each.

@@ -4,6 +4,8 @@
 
 This is MicroPython 1.29.0 for the Pico Computer 3 and the Pico Computer 2 (RP2350B), with the machine's screen, keyboard, mouse, sound, SD card and USB drives. Please report problems on the Back Shed forum.
 
+The files are at https://github.com/UKTailwind/micropython/releases/tag/v0.18: firmware.uf2 for the machine, pc3emu-linux-x64.tar.gz for the PC emulator (Linux, or Windows through WSL2), and the User Manual as USER_MANUAL.pdf and USER_MANUAL.md.
+
 v0.18 brings:
 
 - **Ctrl-C stops a database query.** A long SQLite statement ends with a KeyboardInterrupt that your program can catch. Before, a big sort or index build could not be stopped, which looked like a hang.
@@ -60,15 +62,17 @@ pc3emu has the same SQLite settings as the firmware.
 
 On a **Pico Computer 3,** firmware built from this release's sources, and v0.17's for comparison. 20,000 rows were on the board's flash, with SQLite's temporary files there too:
 
-| | ORDER BY | GROUP BY | CREATE INDEX | ANALYZE |
-|---|---|---|---|---|
-| v0.17 | 18.7 s, 1,546KB | 17.2 s, 1,547KB | 167 s, 1,564KB | "ok" |
-| v0.18 | 17.7 s, 291KB | 17.3 s, 292KB | 194 s, 301KB | the error |
+- **ORDER BY:** 17.7 seconds and 291KB, where v0.17 took 18.7 seconds and 1,546KB.
+- **GROUP BY:** 17.3 seconds and 292KB, where v0.17 took 17.2 seconds and 1,547KB.
+- **CREATE INDEX:** 194 seconds and 301KB, where v0.17 took 167 seconds and 1,564KB.
+- **ANALYZE:** the error, where v0.17 reported success.
 
-(The sizes are the most SQLite's memory held during each statement: v0.17's include its page cache, which could take up to 512KB, and v0.18's leave out the 1MB set aside for its cache. Either way, v0.18's sorts use about a quarter of what v0.17's did.)
+The sizes are the most SQLite's memory held during each statement. v0.17's include its page cache, which could take up to 512KB, and v0.18's leave out the 1MB set aside for its cache. Either way, v0.18's sorts use about a quarter of what v0.17's did.
 
 - **Ctrl-C** over the serial console, 3 seconds into a statement of 3,000,000 steps: v0.17 ran it to its end (123 seconds), and the KeyboardInterrupt then went off outside the program's `try` and stopped the program. v0.18 stopped the statement 0.22 seconds after the key, the program caught the KeyboardInterrupt, and the database answered the next query.
 - The test files were removed from the board's flash afterwards.
+- **This release's own firmware** (the build firmware.uf2 is made from), on the same board: the banner says v0.18, 2,000 rows sorted in order, ANALYZE refused, and a Ctrl-C 3 seconds into a long statement caught 0.21 seconds later, with the database still answering.
+- **The emulator in this release's tarball** says "PICO COMPUTER 3 v0.18 emulator", has the 1MB cache, and refuses ANALYZE.
 
 On the **PC emulator** (the same SQLite settings, 200,000 rows): ORDER BY 1.9 seconds where it took 1.2, with 0.53MB of SQLite's memory beside the cache where it took 1.6MB with it; DISTINCT 54 seconds where it took 65; CREATE INDEX 2.6 seconds where it took 1.8.
 

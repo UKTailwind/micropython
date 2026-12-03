@@ -84,10 +84,12 @@ for a clean baseline between memory tests.
 Gotchas learned the hard way:
 
 - **Ctrl-C cannot interrupt a long C call.** MicroPython only polls for
-  KeyboardInterrupt between bytecodes, so a single `execute()` that runs a big
-  SQLite sort / index build blocks the console until it returns — a slow query is
-  indistinguishable from a hang. Use generous read timeouts, and reach for a
-  physical reset only after ruling out "still working".
+  KeyboardInterrupt between bytecodes, so a long call into C blocks the console
+  until it returns — a slow call is indistinguishable from a hang. Use generous
+  read timeouts, and reach for a physical reset only after ruling out "still
+  working". (SQLite is the exception since §76: a long statement ends with a
+  KeyboardInterrupt within 1,000 of its steps, though one pass of a big sort
+  still runs to its end.)
 - When the raw-REPL framing gets out of sync (e.g. after a heavy run that
   overran its timeout), a friendly-REPL byte-dump (`print('ALIVE')`, read back)
   is a reliable liveness probe, and a soft reboot re-syncs without a power cycle.
@@ -3200,6 +3202,89 @@ interrupt pipes — every HID interface up), the message ring drained
 Still owed: pull one device and confirm its *own* disconnect is reported
 (the failed-enum port-disable path) — cheap, do it next.
 
+### 76. usqlite d7576fc — Ctrl-C, the sorter's memory, a 1 MB page cache, ANALYZE
+
+`lib/usqlite` moves from `d50441d` to `d7576fc` on the fork's
+`pc3-micropython-1.29` branch, where the `cmm2` (4e509c840) and `picomite`
+(db1134376) branches already are. The fixes came out of the Colour
+Maximite 2's SQL work and this fork's issue #2, "the sorter follows the page
+cache's size (the PC3's big-pool hang)": 81147e969's 256 KB cache cap had
+stopped that hang at the cost of the cache.
+
+- **Ctrl-C ends a long statement.** The progress callback is compiled in
+  (no `SQLITE_OMIT_PROGRESS_CALLBACK`): every 1,000 VDBE steps it runs
+  `MICROPY_INTERNAL_EVENT_HOOK` - `mp_usbh_task()` here, so the USB
+  keyboard is polled and its Ctrl-C becomes the pending exception - and
+  returns non-zero when an exception is pending, which ends the statement
+  with `SQLITE_INTERRUPT`. The cursor then raises the pending
+  KeyboardInterrupt itself (`mp_handle_pending`), so the program's own
+  `except KeyboardInterrupt` catches it. One step that runs long (a pass of
+  a big sort) still runs to its end. The gotcha at the top of this file
+  says so now.
+- **The sorter is capped at 256 KB** (`SQLITE_MAX_PMASZ`, made settable in
+  sqlite3.c), and its least memory is a sixteenth of the pool
+  (`SQLITE_CONFIG_PMASZ`), where it was 250 pages, about 1 MB, whatever the
+  cache.
+- **The page cache has slots of its own** (`SQLITE_CONFIG_PAGECACHE`) at the
+  front of the pool. In MEMSYS5 a cached 4 KB page and its header took an
+  8 KB block, so the cache cost twice its size.
+- **ANALYZE is an error** ("ANALYZE is not available") where the stub did
+  nothing.
+
+This board's part: `SQLITE_DEFAULT_CACHE_SIZE=-1024` beside
+`MEMSYS5_HEAP_SIZE=0x400000` (mpconfigboard.cmake, and the `pc3` unix
+variant). 1 MB of slots at the front of the 4 MB pool, 3 MB of MEMSYS5
+behind it, the sorter's least 192 KB. With usqlite's default for this pool,
+256 KB of slots, a temporary b-tree (DISTINCT) shares the slots with the
+database and was slower than `d50441d`; with 1 MB it is faster.
+`usqlite.mem_current()` and `mem_peak()` no longer count the cache: the
+slots' use is `SQLITE_STATUS_PAGECACHE_USED`, not `MEMORY_USED`.
+
+**Emulator** (the `pc3` unix variant, 4 MB pool, `-X heapsize=8M`, 200,000
+rows of a 48-hex-digit text, temp files on a /mnt/c folder; two runs where
+there are two figures):
+
+| usqlite | ORDER BY | GROUP BY | DISTINCT | CREATE INDEX | pool peak (sorts) |
+|---|---|---|---|---|---|
+| d50441d | 1.27 / 1.20 s | 1.14 / 1.07 s | 65 / 66 s | 1.92 / 1.71 s | 1.6 MB |
+| d7576fc, 256 KB cache | 2.1 / 2.1 s | 1.8 / 1.8 s | 89 / 76 s | 2.6 / 2.5 s | 0.53 MB + 0.25 MB slots |
+| d7576fc, 1 MB cache | 1.9 s | 1.8 s | 54 s | 2.6 s | 0.53 MB + 1 MB slots |
+
+**Board** (the COM55 PC3, 2026-12-03: firmware built from this tree, before
+and after; 20,000 rows on its LittleFS flash, temp files there too):
+
+| | ORDER BY | GROUP BY | CREATE INDEX | ANALYZE |
+|---|---|---|---|---|
+| d50441d | 18.7 s, pool 1,546 KB | 17.2 s, 1,547 KB | 167 s, 1,564 KB | "ok", did nothing |
+| d7576fc, 1 MB cache | 17.7 s, 291 KB | 17.3 s, 292 KB | 194 s, 301 KB | the error |
+
+The CREATE INDEX pair ran back to back from the same flash state; the old
+firmware's own time ranged from 103 to 167 s over the session as the flash
+filled and emptied, so the flash's state matters as much as the build. The
+cap's cost is there all the same: more, smaller runs written to flash.
+
+**Ctrl-C on the board**, over the serial console, 3 s into a 3,000,000-step
+recursive CTE (all VDBE, no I/O): `d50441d` ran the statement to its end
+(123 s), and the pending KeyboardInterrupt went off as the program left its
+`try`, uncaught - the program died. `d7576fc` raised it 0.22 s after the
+key, the program's `except KeyboardInterrupt` caught it, and the database
+answered the next query. The USB keyboard's Ctrl-C, which comes through the
+hook, was not tried: it needs a hand at the keyboard.
+
+Two things for later:
+
+- **The hook runs inside SQLite's frames**, which §67 says no exception may
+  cross. Of what `mp_usbh_task()` does, only the Num Lock callback's tuple
+  can raise (a MemoryError from the allocation). An `nlr_push` around the
+  hook in `usqlite_progress` would close it; it is a usqlite change, shared
+  by three branches.
+- **The emulator cannot show this fix.** The unix port's SIGINT handler
+  `nlr_raise`s from the signal (`MICROPY_ASYNC_KBD_INTR`), out of whatever
+  C is running, SQLite included - so Ctrl-C stops a statement there with or
+  without the fix. A build with `-DMICROPY_ASYNC_KBD_INTR=0` (its define
+  given an `#ifndef` in mpconfigvariant_common.h) behaves as the board: the
+  old usqlite ran on 30 s past the SIGINT, the new one caught it at once.
+
 ## Files touched
 
 | File | Purpose |
@@ -3268,8 +3353,8 @@ Still owed: pull one device and confirm its *own* disconnect is reported
 | `shared/runtime/pyexec.c` | banner uses `MICROPY_BANNER_MACHINE_SEP` |
 | `boards/PICO_COMPUTER_3/mpconfigboard.h` | double floats, UART console, USB off, threads off, SD + HDMI pins, reserved pins, 252 MHz clock + flash cap, MCU name + banner; `PICO_COMPUTER_3_VERSION` folded into board name (shows in banner + `os.uname().machine`) |
 | `boards/PICO_COMPUTER_3/USER_MANUAL.md` | **new** end-user manual (pins, all commands/modules, standard-module list, MicroPython doc reference) — ships with the release |
-| `boards/PICO_COMPUTER_3/mpconfigboard.cmake` | route pico-sdk default UART to UART1/GP8/GP9; `CYW43_PIO_CLOCK_DIV_DYNAMIC=1`; 12 MB flash FS; ulab **and usqlite** via `USER_C_MODULES` (§65); feature-gate vars `MICROPY_HW_ENABLE_HDMI`/`MICROPY_PY_MACHINE_SDCARD`/`MICROPY_HW_USB_HOST` (§27) |
-| `lib/usqlite` | **new** git submodule → `UKTailwind/usqlite` `d50441d` (fork of spatialdude v0.1.8 + 1.29 fix) — SQLite 3.47 C user-module; `import usqlite` (§65); MEMSYS5 pool + sort-spill (§65 follow-ups); full hardening: soft-reset session cycle, GC-safe lifecycle, 64-bit ints, exception-safe VFS, power-fail recovery + `tests/` (§67) |
+| `boards/PICO_COMPUTER_3/mpconfigboard.cmake` | route pico-sdk default UART to UART1/GP8/GP9; `CYW43_PIO_CLOCK_DIV_DYNAMIC=1`; 12 MB flash FS; ulab **and usqlite** via `USER_C_MODULES` (§65), its 4 MB pool and 1 MB page cache (§76); feature-gate vars `MICROPY_HW_ENABLE_HDMI`/`MICROPY_PY_MACHINE_SDCARD`/`MICROPY_HW_USB_HOST` (§27) |
+| `lib/usqlite` | **new** git submodule → `UKTailwind/usqlite` `d7576fc` (fork of spatialdude v0.1.8 + 1.29 fix) — SQLite 3.47 C user-module; `import usqlite` (§65); MEMSYS5 pool + sort-spill (§65 follow-ups); full hardening: soft-reset session cycle, GC-safe lifecycle, 64-bit ints, exception-safe VFS, power-fail recovery + `tests/` (§67); Ctrl-C ends a statement, the sorter capped, the page cache in slots of its own, ANALYZE an error (§76) |
 | `.gitmodules` | register `lib/usqlite` submodule (url = UKTailwind/usqlite, branch pc3-micropython-1.29); `lib/tinyusb` url → `micropython/tinyusb.git` as upstream v1.29.0 has it (§73) |
 | `ports/rp2/memmap_rp2350/section_extra_post_platform_end.incl` | SRAM GC-heap `ASSERT` floor 64 KB → 56 KB (PSRAM is the real heap) (§65) |
 | `boards/PICO_COMPUTER_3/manifest.py` | drop pure-Python `sdcard`; freeze `_boot_board`/`pcshell`/`pye`/`pcgfx`/`pcconsole`/`pcaudio`/`ds3231`/`pcsd`; `require` bundle-networking + `umqtt.simple`/`umqtt.robust` + `aioble` |

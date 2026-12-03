@@ -1985,9 +1985,16 @@ db.close()
 Notes:
 - Use **one connection at a time** — the flash filesystem provides only loose file
   locking, so concurrent writers are not safe.
-- **Memory.** SQLite runs in its own dedicated heap, separate from your program's,
-  so database work doesn't fragment your Python memory. `usqlite.mem_current()` and
-  `usqlite.mem_peak()` report its live and peak usage.
+- **Memory.** SQLite runs in its own dedicated 4 MB heap, taken from your program's
+  memory at the first `connect()`, so database work doesn't fragment your Python
+  memory. 1 MB of it is the page cache, set aside from the start;
+  `usqlite.mem_current()` and `usqlite.mem_peak()` report the live and peak use of
+  the rest.
+- **Stopping a long query.** **Ctrl-C** ends a running statement: the call raises
+  `KeyboardInterrupt`, which your program can catch, and an interrupted change is
+  undone — inside `BEGIN` … `COMMIT`, the whole transaction is. (One pass of a very
+  large sort finishes before it stops.)
+- `ANALYZE` is not available in this build: it raises an error.
 - **Bulk loads.** Wrap many inserts in a transaction and `COMMIT` periodically (say
   every 1000 rows) rather than holding one enormous transaction open — until it
   commits, all the changed rows have to fit in memory at once.

@@ -63,9 +63,12 @@ list(APPEND USER_C_MODULES ${MICROPY_DIR}/lib/ulab/code/micropython.cmake)
 list(APPEND USER_C_MODULES ${MICROPY_DIR}/lib/usqlite/micropython.cmake)
 list(REMOVE_DUPLICATES USER_C_MODULES)
 # Size that dedicated SQLite heap to 4 MB (usqlite's default is a small 128 KB
-# for constrained boards; this board has 8 MB of PSRAM). The page cache follows
-# at half the pool.
-add_compile_definitions(MEMSYS5_HEAP_SIZE=0x400000)
+# for constrained boards; this board has 8 MB of PSRAM). The page cache is
+# 1 MB, in slots of its own at the front of the pool (usqlite's default would
+# be 256 KB): the sorter is capped at 256 KB whatever the cache, so a big cache
+# no longer makes a big sort fill the pool, and a temporary table (DISTINCT, a
+# subquery) shares the slots with the database (DEVELOPMENT_NOTES §76).
+add_compile_definitions(MEMSYS5_HEAP_SIZE=0x400000 SQLITE_DEFAULT_CACHE_SIZE=-1024)
 
 # 8 MB PSRAM. The SDK's hardware_psram library brings it up during runtime_init;
 # the chip-select (GP47) and the size both come from the pico-sdk board header

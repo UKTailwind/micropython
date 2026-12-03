@@ -238,7 +238,11 @@ static mp_obj_t hdmi_init(size_t n_args, const mp_obj_t *args) {
     int mode = (n_args > 0) ? mp_obj_get_int(args[0]) : HDMI_MODE_RGB640;
     if (mode != HDMI_MODE_RGB640 && mode != HDMI_MODE_RGB320 &&
         mode != HDMI_MODE_RGB512 && mode != HDMI_MODE_RGB1024 &&
-        mode != HDMI_MODE_RGB640_4 && mode != HDMI_MODE_RGB320_8) {
+        mode != HDMI_MODE_RGB640_4 && mode != HDMI_MODE_RGB320_8
+        #if MICROPY_HW_HDMI_RGB320S
+        && mode != HDMI_MODE_RGB320S_8
+        #endif
+        ) {
         mp_raise_ValueError(MP_ERROR_TEXT("bad mode"));
     }
     // Only 640x480 (RGB640) and 320x240 (RGB320) may vary the clock, and only to
@@ -289,6 +293,14 @@ static mp_obj_t hdmi_init(size_t n_args, const mp_obj_t *args) {
         hdmi_transfer_count = MODE_H_ACTIVE_PIXELS / 4; // 160 words (expanded 640-wide RGB332 line)
         hdmi_pal_ensure();
         hdmi_pal_rebuild();
+    #if MICROPY_HW_HDMI_RGB320S
+    } else if (mode == HDMI_MODE_RGB320S_8) { // 320x320 RGB332: a 320x320 panel's own (hdmi_priv.h)
+        hdmi_w = 320;
+        hdmi_h = 320;
+        hdmi_native = 1;
+        hdmi_rgb121 = 0;
+        hdmi_transfer_count = MODE_H_ACTIVE_PIXELS / 4; // (unused: the back end copies the picture to the panel)
+    #endif
     } else { // RGB320_8: 320x240 RGB332, core1-doubled (MMBasic SCREENMODE5)
         hdmi_w = 320;
         hdmi_h = 240;
@@ -738,7 +750,11 @@ static uint8_t *hdmi_target_ptr_checked(int target) {
 // values match the merge test -- at RGB332 resolution in RGB320_8). Anything
 // drawn in a different colour overlays the main display.
 static mp_obj_t hdmi_layer_fn(size_t n_args, const mp_obj_t *args) {
-    if (!hdmi_running || (hdmi_mode != HDMI_MODE_RGB320 && hdmi_mode != HDMI_MODE_RGB320_8)) {
+    if (!hdmi_running || (hdmi_mode != HDMI_MODE_RGB320 && hdmi_mode != HDMI_MODE_RGB320_8
+        #if MICROPY_HW_HDMI_RGB320S
+        && hdmi_mode != HDMI_MODE_RGB320S_8
+        #endif
+        )) {
         mp_raise_ValueError(MP_ERROR_TEXT("layer needs RGB320 or RGB320_8 mode"));
     }
     if (hdmi_layer_on) {
@@ -790,7 +806,11 @@ static mp_obj_t hdmi_create(void) {
         mp_raise_ValueError(MP_ERROR_TEXT("framebuffer already exists"));
     }
     uint8_t *p;
-    if (hdmi_mode == HDMI_MODE_RGB320_8) {
+    if (hdmi_mode == HDMI_MODE_RGB320_8
+        #if MICROPY_HW_HDMI_RGB320S
+        || hdmi_mode == HDMI_MODE_RGB320S_8 // (a THIRD each: N, L and F fill hdmi_fb exactly)
+        #endif
+        ) {
         // A buffer is a QUARTER of the video SRAM: the layer owns the second
         // quarter, the F buffer the third -- N, L and F coexist in fast SRAM
         // in any creation order (the fourth quarter is reserved).
@@ -1516,6 +1536,9 @@ static const mp_rom_map_elem_t hdmi_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_RGB1024), MP_ROM_INT(HDMI_MODE_RGB1024) },
     { MP_ROM_QSTR(MP_QSTR_RGB640_4), MP_ROM_INT(HDMI_MODE_RGB640_4) },
     { MP_ROM_QSTR(MP_QSTR_RGB320_8), MP_ROM_INT(HDMI_MODE_RGB320_8) },
+    #if MICROPY_HW_HDMI_RGB320S
+    { MP_ROM_QSTR(MP_QSTR_RGB320S_8), MP_ROM_INT(HDMI_MODE_RGB320S_8) },
+    #endif
 };
 static MP_DEFINE_CONST_DICT(hdmi_module_globals, hdmi_module_globals_table);
 

@@ -46,6 +46,7 @@ the on-screen console, and the PC3's libraries and functions at the prompt (`ls(
   | RGB640_4 (640x480, 16 colours) | MODE 3, its 16 colours hdmi.palette()'s | pixel for pixel |
   | RGB640 (640x480, 256 colours) | MODE 3, 16 colours chosen from the picture | exact with 16 colours or fewer |
   | RGB512, RGB1024 (1024x600) | refused (OSError) at 640x480 | MODE 4 / MODE 3 at OPTION RESOLUTION 1024x600 |
+  | RGB320S_8 (320x320, 256 colours) | MODE 5 on a 320x320 panel (the PicoCalc); refused elsewhere | pixel for pixel |
 
   The PicoMite has no 640x480 mode in 256 colours: the page would be 300 KB, and the PC3's SRAM heap and
   framebuffer pool together are 264 KB. So RGB640's 16 colours (HDMI's MODE 3 shows each of its indices as any
@@ -54,6 +55,14 @@ the on-screen console, and the PC3's libraries and functions at the prompt (`ls(
   only when it would show the picture 10% better. An RGB640 copy takes 12 ms (300 KB from the PSRAM), so it is
   shown about 28 times a second. `_pmscreen.page()`, `info()`, `palette()` and `stats()` give the PicoMite's page
   itself (for screenshots in tests).
+
+  RGB320_8 and RGB320 are centred on a MODE larger than 320x240. **On the PicoCalc** (the PicoMitePicoCalc
+  firmware; its buffered 320x320 panel has MODE 5 alone, the panel's own size) `hdmi.RGB320S_8` fills the panel,
+  with a layer and an F buffer as RGB320_8's (N, L and F are a third of the video memory each); RGB320_8 and
+  RGB320 are centred on it, RGB320's pixels in RGB332 (the top bits of red, green and blue); the 640x480 and
+  1024x600 modes are refused. When neither the saved mode nor RGB640 can be shown, the start-up uses RGB320S_8
+  and saves it, so the console (40x26 characters) and the file manager use it from then on. `hdmi.RGB320S_8`
+  exists only in this port (`MICROPY_HW_HDMI_RGB320S`): the PC3's and the CMM2's builds are as they were.
 - **Sound**: the PC3's `audio` (decoders, synths, MOD) and `machine.I2S` (the CMM2 port's) on the loader's stream.
 - **Keyboard and mouse**: the CMM2 port's back ends (`keydown()` is KEYDOWN).
 - **I/O by GP numbers, with rp2's pins**: `Pin`, `ADC` (ADC(n) is GP40+n, as on the RP2350B), `PWM` on any GP, and

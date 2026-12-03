@@ -17,6 +17,7 @@
 // the Pico Computer 3's modules, on PicoMite and CMM2 back ends: hdmi (hdmi_pico.c), keyboard (the CMM2 port's
 // kbd_cmm2.c: the console's keys, and KEYDOWN) and mouse (its mouse_cmm2.c)
 #define MICROPY_HW_ENABLE_HDMI                  (1)
+#define MICROPY_HW_HDMI_RGB320S                 (1)   // hdmi.RGB320S_8: a 320x320 panel's mode (the PicoCalc's)
 #define MICROPY_HW_USB_HOST                     (1)
 #define MICROPY_PY_OS_DUPTERM                   (1)   // (pcconsole's on-screen console)
 #define MICROPY_PERSISTENT_CODE_LOAD            (1)   // (.mpy files, and the frozen modules to come)

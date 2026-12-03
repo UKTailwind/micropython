@@ -82,6 +82,17 @@
                                // the F buffer all live there together (the
                                // fourth quarter is reserved).
 
+// A port with a 320x320 panel (the PicoMite app on the PicoCalc, ports/picomite) asks for this mode with
+// MICROPY_HW_HDMI_RGB320S; other ports build without it.
+#ifndef MICROPY_HW_HDMI_RGB320S
+#define MICROPY_HW_HDMI_RGB320S (0)
+#endif
+#if MICROPY_HW_HDMI_RGB320S
+#define HDMI_MODE_RGB320S_8 (6) // 320x320 RGB332 (8bpp): the panel's own picture, copied
+                               // to it by the back end. N, the layer and the F buffer
+                               // are a third of hdmi_fb each (3 x 102,400 bytes).
+#endif
+
 // Largest framebuffer: 640x480x8 = 512x300x2 = 1024*600/2 = 307200 bytes. The
 // RGB121 1024x600x4 framebuffer is an exact fit in this same array.
 #define HDMI_FB_BYTES (640 * 480)

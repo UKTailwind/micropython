@@ -5,6 +5,7 @@
  * Each mode is shown on the PicoMite MODE of its size and depth, set through the loader's video_mode, and hdmi_fb
  * (in the program's own memory, the PSRAM) is put on the firmware's page about 60 times a second:
  *   RGB320_8  320x240 RGB332      MODE 5, MAP's 256 colours made RGB332        copied as it is
+ *   RGB320S_8 320x320 RGB332      MODE 5 on a 320x320 panel (the PicoCalc)     copied as it is
  *   RGB320    320x240 RGB565      MODE 4 (RGB555)                              each pixel's green low bit dropped
  *   RGB640_4  640x480 RGB121      MODE 3, its 16 colours hdmi.palette()'s      each byte's nibbles swapped (the PC3's
  *   RGB1024   1024x600 RGB121     MODE 3 at OPTION RESOLUTION 1024x600          left pixel is the high nibble, the
@@ -13,7 +14,10 @@
  *   RGB640    640x480 RGB332      MODE 3 with 16 colours chosen from the picture: the PicoMite has no 640x480 mode in
  *                                 256 colours (the page would be 300 KB, and the PC3's SRAM heap and framebuffer pool
  *                                 together are 264 KB)
- * A mode whose MODE is another size at the PicoMite's resolution is refused (OSError).
+ * A mode whose MODE is another size at the PicoMite's resolution is refused (OSError), but for RGB320_8 and RGB320,
+ * which are centred on a larger one. A buffered panel (the PicoCalc's 320x320, the only one with the loader) has
+ * MODE 5 alone, its own size: RGB320S_8 fills it, RGB320_8 is centred on it, and so is RGB320, each pixel made
+ * RGB332 (the top bits of its red, green and blue); the others are refused.
  *
  * RGB640's 16 colours (HDMI's MODE 3 shows each of its 16 indices as any colour: the loader's video_palette, as MAP and
  * MAP SET). While the picture has 16 colours or fewer, each has a slot of its own, so it is shown exactly: a colour
@@ -48,8 +52,9 @@
 #define RECUT_US     250000                 // RGB640 with more than 16 colours: counted and its palette chosen again so often
 
 static cmm2_video video;                   // the PicoMite's page
+static uint8_t *page;                      // the mode's first pixel on it (a 320x240 mode centred on a larger one)
 static int kind;                           // how hdmi_fb is put there: one of these
-enum { K_COPY8, K_565, K_121, K_332 };
+enum { K_COPY8, K_565, K_121, K_332, K_565_8 };   // (K_565_8: RGB565 onto MODE 5's RGB332, on a panel)
 static uint32_t period = 16683;            // a frame at 60 Hz (us)
 static volatile uint32_t last_copy;        // micros' low 32 bits as the last copy began
 static uint32_t last_end;                  // and as it ended
@@ -360,16 +365,16 @@ static void copy_frame(void) {
                 const uint8_t *l = hdmi_fb + hdmi_fb_bytes();
                 uint8_t t = (uint8_t)hdmi_layer_transp;
                 for (int y = 0; y < h; y++, s += w, l += w) {
-                    uint8_t *d = video.fb + y * video.pitch;
+                    uint8_t *d = page + y * video.pitch;
                     for (int x = 0; x < w; x++) {
                         d[x] = l[x] != t ? l[x] : s[x];
                     }
                 }
             } else if (video.pitch == (uint32_t)w) {
-                memcpy(video.fb, s, (size_t)w * h);
+                memcpy(page, s, (size_t)w * h);
             } else {
                 for (int y = 0; y < h; y++, s += w) {
-                    memcpy(video.fb + y * video.pitch, s, w);
+                    memcpy(page + y * video.pitch, s, w);
                 }
             }
             break;
@@ -378,7 +383,7 @@ static void copy_frame(void) {
                 const uint16_t *s16 = (const uint16_t *)s, *l = (const uint16_t *)(hdmi_fb + hdmi_fb_bytes());
                 uint16_t t = hdmi_layer_transp;
                 for (int y = 0; y < h; y++, s16 += w, l += w) {
-                    uint16_t *d = (uint16_t *)(video.fb + y * video.pitch);
+                    uint16_t *d = (uint16_t *)(page + y * video.pitch);
                     for (int x = 0; x < w; x++) {
                         uint16_t v = l[x] != t ? l[x] : s16[x];
                         d[x] = ((v >> 1) & 0x7FE0) | (v & 0x1F);
@@ -387,7 +392,7 @@ static void copy_frame(void) {
             } else {
                 for (int y = 0; y < h; y++) {
                     const uint32_t *s32 = (const uint32_t *)(s + y * w * 2);
-                    uint32_t *d = (uint32_t *)(video.fb + y * video.pitch);
+                    uint32_t *d = (uint32_t *)(page + y * video.pitch);
                     for (int x = 0; x < w / 2; x++) {
                         uint32_t v = s32[x];
                         d[x] = ((v >> 1) & 0x7FE07FE0u) | (v & 0x001F001Fu);
@@ -405,6 +410,23 @@ static void copy_frame(void) {
                 }
             }
             break;
+        case K_565_8: {                     // RGB320 on a panel: each pixel's top bits of red, green and blue
+            const uint16_t *l = (const uint16_t *)(hdmi_fb + hdmi_fb_bytes());
+            uint16_t t = hdmi_layer_transp;
+            bool layer = hdmi_layer_on;
+            for (int y = 0; y < h; y++) {
+                const uint16_t *s16 = (const uint16_t *)s + y * w;
+                uint8_t *d = page + y * video.pitch;
+                for (int x = 0; x < w; x++) {
+                    uint16_t v = s16[x];
+                    if (layer && l[y * w + x] != t) {
+                        v = l[y * w + x];
+                    }
+                    d[x] = (uint8_t)(((v >> 8) & 0xE0) | ((v >> 6) & 0x1C) | ((v >> 3) & 0x03));
+                }
+            }
+            break;
+        }
         default:                            // K_332
             frame332();
             break;
@@ -430,6 +452,7 @@ void hdmi_backend_start(void) {
     int mode, depth;
     switch (hdmi_mode) {
         case HDMI_MODE_RGB320_8:
+        case HDMI_MODE_RGB320S_8:
             mode = 5, depth = 8, kind = K_COPY8;
             break;
         case HDMI_MODE_RGB320:
@@ -446,14 +469,22 @@ void hdmi_backend_start(void) {
     }
     video.fb = NULL;
     cmm2_video v;
-    if (cmm2->video_mode(mode, depth, &v) < 0 || v.width != (uint32_t)hdmi_w || v.height != (uint32_t)hdmi_h) {
+    int r = cmm2->video_mode(mode, depth, &v);
+    if (r < 0 && hdmi_mode == HDMI_MODE_RGB320) {   // (a panel has MODE 5 alone: RGB320 in its 256 colours)
+        kind = K_565_8;
+        r = cmm2->video_mode(5, 8, &v);
+    }
+    bool centred = hdmi_mode == HDMI_MODE_RGB320_8 || hdmi_mode == HDMI_MODE_RGB320;   // (on a larger MODE)
+    if (r < 0 || (centred ? v.width < (uint32_t)hdmi_w || v.height < (uint32_t)hdmi_h
+                          : v.width != (uint32_t)hdmi_w || v.height != (uint32_t)hdmi_h)) {
         hdmi_running = false;
         mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("the PicoMite can't show a %dx%d mode at its resolution"),
             hdmi_w, hdmi_h);
     }
-    if (kind == K_COPY8) {
+    if (kind == K_COPY8 || kind == K_565_8) {
         palette332();
     }
+    page = v.fb + (v.height - hdmi_h) / 2 * v.pitch + (v.width - hdmi_w) / 2 * (v.bpp / 8);
     for (int i = 0; i < 16; i++) {          // (MODE 3's colours set at the first copy)
         pal121[i] = -1;
         slot[i] = -1;
@@ -497,7 +528,7 @@ static mp_obj_t pmscreen_page(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(pmscreen_page_obj, pmscreen_page);
 
 static mp_obj_t pmscreen_info(void) {
-    static const uint8_t mode_of[] = {5, 4, 3, 3};      // (by kind)
+    static const uint8_t mode_of[] = {5, 4, 3, 3, 5};   // (by kind)
     mp_obj_t t[5] = {
         MP_OBJ_NEW_SMALL_INT(video.fb ? mode_of[kind] : 0),
         MP_OBJ_NEW_SMALL_INT(video.width), MP_OBJ_NEW_SMALL_INT(video.height),

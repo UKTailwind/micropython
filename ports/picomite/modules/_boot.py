@@ -174,11 +174,16 @@ import pcfm
 
 __main__.fm = pcfm.fm
 
-# The display (the saved mode, default 640x480 in 256 colours) and the console on it.
+# The display (the saved mode, default 640x480 in 256 colours) and the console on it. Where neither can be shown, a
+# 320x320 panel's (the PicoCalc's) RGB320S_8, saved: the file manager puts back the saved mode after a program.
 try:
     hdmi.init(pcconfig.get("hdmi_mode", hdmi.RGB640))
 except Exception:
-    hdmi.init(hdmi.RGB640)
+    try:
+        hdmi.init(hdmi.RGB640)
+    except Exception:
+        hdmi.init(hdmi.RGB320S_8)
+        pcconfig.set("hdmi_mode", hdmi.RGB320S_8)
 try:
     pcconfig.apply_palette()
 except Exception:
